@@ -40,7 +40,7 @@ No Game Today, Signing Off and Next Game placeholders remain untouched.
 
 ```bash
 pip install -r requirements.txt pytest
-pytest -q
+DATA_DIR=./data python -m pytest -q
 ```
 
 ## Caveats
