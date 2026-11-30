@@ -7,13 +7,20 @@ XML = b'''<tv><channel id="4008"><display-name>Orlando Magic</display-name><icon
 def test_only_programme_title_and_icon_change():
     def fake_artwork(league, away, home):
         return "test.jpg"
-    result, stats = app.transform(XML, painter=fake_artwork, lookup=lambda *_: None)
+    def fake_generic(league):
+        assert league == "basketball/nba"
+        return "league-nba.jpg"
+    result, stats = app.transform(XML, painter=fake_artwork, lookup=lambda *_: None, generic_painter=fake_generic)
     before, after = ET.fromstring(XML), ET.fromstring(result)
     assert ET.tostring(before.find("channel")) == ET.tostring(after.find("channel"))
     assert after.find("programme/title").text == "Orlando Magic v. Detroit Pistons"
     assert after.find("programme/desc").text == "NBA action live"
     assert after.find("programme/icon").get("src").endswith("/artwork/test.jpg")
-    assert after.findall("programme")[1].find("icon") is None
+    inactive = after.findall("programme")[1]
+    assert inactive.findtext("title") == "No Game Today"
+    assert inactive.find("icon").get("src").endswith("/artwork/league-nba.jpg")
+    assert inactive.find("icon").get("width") == "600"
+    assert inactive.find("icon").get("height") == "900"
     assert stats["enriched"] == 1
 
 
@@ -21,6 +28,7 @@ def test_unmatched_remains_unchanged():
     xml = b'<tv><programme><title>Weather Forecast</title><desc>Clear skies</desc></programme></tv>'
     result, stats = app.transform(xml, lookup=lambda *_: None)
     assert ET.fromstring(result).find("programme/title").text == "Weather Forecast"
+    assert ET.fromstring(result).find("programme/icon") is None
     assert stats["enriched"] == 0
 
 
