@@ -27,3 +27,23 @@ def test_unmatched_remains_unchanged():
 def test_matchup_detection():
     assert app.parse_matchup("Orlando Magic @ Detroit Pistons", "") == ("Orlando Magic", "Detroit Pistons")
     assert app.parse_matchup("NBA Basketball", "Orlando Magic at Detroit Pistons") == ("Orlando Magic", "Detroit Pistons")
+
+
+def test_each_epg_request_fetches_upstream(monkeypatch, tmp_path):
+    monkeypatch.setattr(app, "DATA", tmp_path)
+    monkeypatch.setattr(app, "SOURCE_URL", "https://example.test/epg")
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        return b"<tv/>"
+    monkeypatch.setattr(app, "fetch", fetch)
+    client = app.app.test_client()
+    assert client.get("/xmltv.xml").status_code == 200
+    assert client.get("/xmltv.xml").status_code == 200
+    client.get("/health")
+    client.get("/artwork/missing.jpg")
+    assert len(calls) == 2
+    def fail(url):
+        raise RuntimeError("offline")
+    monkeypatch.setattr(app, "fetch", fail)
+    assert client.get("/xmltv.xml").status_code == 200

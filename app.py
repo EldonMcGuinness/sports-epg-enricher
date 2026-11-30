@@ -18,7 +18,6 @@ logging.basicConfig(level=logging.INFO)
 DATA = Path(os.getenv("DATA_DIR", "/data"))
 SOURCE_URL = os.getenv("XMLTV_URL", "")
 BASE_URL = os.getenv("BASE_URL", "http://localhost:8085").rstrip("/")
-INTERVAL = max(60, int(os.getenv("REFRESH_INTERVAL", "900")))
 for directory in ("artwork", "logos", "teams"):
     (DATA / directory).mkdir(parents=True, exist_ok=True)
 
@@ -227,9 +226,12 @@ def refresh():
 
 @app.get("/xmltv.xml")
 def epg():
+    refresh()
     if not (DATA / "xmltv.xml").exists():
         return jsonify({"error": "No successful XMLTV refresh yet"}), 503
-    return send_from_directory(DATA, "xmltv.xml", mimetype="application/xml")
+    response = send_from_directory(DATA, "xmltv.xml", mimetype="application/xml", conditional=False, etag=False)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.get("/artwork/<name>")
@@ -247,13 +249,5 @@ def status_route():
     return jsonify(state)
 
 
-def polling():
-    while True:
-        refresh()
-        time.sleep(INTERVAL)
-
-
 if __name__ == "__main__":
-    if os.getenv("DISABLE_POLLING") != "1":
-        threading.Thread(target=polling, daemon=True).start()
     app.run(host="0.0.0.0", port=8080, threaded=True)

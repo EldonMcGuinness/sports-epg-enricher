@@ -11,7 +11,6 @@ Set the environment variables in your stack or `.env`:
 ```dotenv
 XMLTV_URL=https://your-dispatcharr.example/output/epg?cachedlogos=false
 BASE_URL=http://your-docker-host:8085
-REFRESH_INTERVAL=900
 ```
 
 ```bash
@@ -21,6 +20,8 @@ docker compose up -d --build
 Use `http://your-docker-host:8085/xmltv.xml` as the EPG URL in Plex. `BASE_URL` **must be reachable from the Plex server**, not just inside Docker.
 
 HTTP endpoints: `/xmltv.xml` (enriched feed), `/artwork/<filename>` (cached posters), `/health`, and `/api/status`.
+
+Every request to /xmltv.xml fetches and enriches the upstream feed synchronously. No background polling occurs. Artwork and health requests do not fetch the feed. Initial requests may take longer when artwork needs generation.
 
 A named volume mounted at `/data` retains original team logos, provider team data, rendered posters, and the last successfully transformed feed. A failed upstream request leaves the last successful feed available.
 
