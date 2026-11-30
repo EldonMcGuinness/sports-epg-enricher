@@ -11,7 +11,9 @@ from pathlib import Path
 import requests
 from flask import Flask, jsonify, send_from_directory
 from lxml import etree as ET
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageColor
+from functools import lru_cache
+import random
 
 app = Flask(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -121,41 +123,137 @@ def logo_image(url):
         return cached.convert("RGBA")
 
 
-def render(league, away, home):
-    key = hashlib.sha256(json.dumps(["v1", league, away[0], home[0]]).encode()).hexdigest()
-    filename = key + ".jpg"
-    path = DATA / "artwork" / filename
-    if path.exists():
-        return filename
-    canvas = Image.new("RGB", (600, 900), "#182331")
+@lru_cache(maxsize=1)
+def stadium():
+    rng = random.Random(42)
+    canvas = Image.new("RGB", (600, 900))
+    pixels = canvas.load()
+    for y in range(900):
+        for x in range(600):
+            glow = max(0, 1 - ((x-300)/420)**2 - ((y-100)/500)**2)
+            n = rng.randrange(0, 9)
+            pixels[x,y] = (int(5+10*glow+n), int(12+22*glow+n), int(22+37*glow+n))
+    lights = Image.new("RGBA", canvas.size)
+    d = ImageDraw.Draw(lights)
+    for x in (45, 95, 145, 455, 505, 555):
+        y = 40 + int(35*(1-abs(x-300)/300))
+        d.polygon([(x-6,y),(x+6,y),(x+100,360),(x-100,360)], fill=(100,180,255,18))
+        d.ellipse((x-13,y-13,x+13,y+13), fill=(160,210,255,240))
+    canvas = Image.alpha_composite(canvas.convert("RGBA"), lights.filter(ImageFilter.GaussianBlur(16)))
+    d = ImageDraw.Draw(canvas)
+    for x in (45,95,145,455,505,555):
+        y = 40 + int(35*(1-abs(x-300)/300))
+        d.rounded_rectangle((x-8,y-5,x+8,y+5), radius=2, fill="white")
+    return canvas
+
+
+LEAGUE_COLORS = dict(zip(LEAGUES.values(), ("1765c1","f05a24","c8102e","1765c1","a5acaf","c8102e","007ac9","007ac9","7724ad","ff3838")))
+
+
+def cover_background(colors):
+    canvas = stadium().copy()
+    overlay = Image.new("RGBA", canvas.size)
+    d = ImageDraw.Draw(overlay)
+    for i, color in enumerate(colors):
+        rgb = ImageColor.getrgb("#"+color)
+        x = 80 + i*290
+        d.ellipse((x-200,620,x+200,1050), fill=rgb+(115,))
+    canvas = Image.alpha_composite(canvas, overlay.filter(ImageFilter.GaussianBlur(75)))
+    d = ImageDraw.Draw(canvas)
+    for i, color in enumerate(colors):
+        x = 25 + i*290
+        d.polygon([(x,900),(x+38,900),(x+310,650),(x+272,650)], fill="#"+color)
+    return canvas
+
+
+def cover_label(canvas, text, x, y, width, size):
     draw = ImageDraw.Draw(canvas)
-    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-    def label(text, y, size):
-        font = ImageFont.truetype(font_path, size)
-        while draw.textlength(text, font=font) > 570 and size > 12:
-            size -= 1
-            font = ImageFont.truetype(font_path, size)
-        draw.text((300, y), text, fill="white", font=font, anchor="mm")
-    for i, team in enumerate((away, home)):
-        color = (team[2] or "").lstrip("#")
-        if not re.fullmatch("[a-fA-F0-9]{6}", color):
-            color = "334155"
-        draw.rectangle((0, i*450, 600, (i+1)*450), fill="#" + color)
-        logo = logo_image(team[1])
-        logo.thumbnail((290, 290))
-        center = 215 if i == 0 else 675
-        canvas.paste(logo, ((600-logo.width)//2, center-logo.height//2), logo)
-    label(league.split("/")[-1].upper().replace("-", " "), 33, 27)
-    label(away[0], 405, 30)
-    label("V.", 453, 32)
-    label(home[0], 835, 30)
+    path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    words = text.upper().split()
+    lines = [" ".join(words)]
+    if len(words) > 1 and width < 350:
+        split = min(range(1,len(words)), key=lambda i: abs(len(" ".join(words[:i]))-len(" ".join(words[i:]))))
+        lines = [" ".join(words[:split]), " ".join(words[split:])]
+    font = ImageFont.truetype(path,size)
+    while max(draw.textlength(line,font=font) for line in lines) > width and size > 12:
+        size -= 1
+        font = ImageFont.truetype(path,size)
+    for i,line in enumerate(lines):
+        draw.text((x,y+i*(size+5)),line,font=font,fill="white",anchor="mt",stroke_width=1,stroke_fill="#07101b")
+
+
+def place_logo(canvas, logo, x, y, size):
+    logo.thumbnail((size,size))
+    canvas.paste(logo,(x-logo.width//2,y-logo.height//2),logo)
+
+
+def league_logo(league):
+    cache = DATA / "teams" / ("league-"+league.replace("/","-")+".json")
+    if not cache.exists():
+        raw = fetch("https://site.api.espn.com/apis/site/v2/sports/"+league+"/scoreboard",10_000_000)
+        data = json.loads(raw)
+        url = data["leagues"][0]["logos"][0]["href"]
+        atomic_write(cache,json.dumps(url).encode())
+    return logo_image(json.loads(cache.read_bytes()))
+
+
+def league_label(league):
+    return next((k.upper() for k,v in LEAGUES.items() if v == league),league.upper())
+
+
+def save_cover(canvas,path):
     output = io.BytesIO()
-    canvas.save(output, "JPEG", quality=90)
-    atomic_write(path, output.getvalue())
+    canvas.convert("RGB").save(output,"JPEG",quality=92)
+    atomic_write(path,output.getvalue())
+
+
+def render_generic(league):
+    filename = "league-"+league.replace("/","-")+"-v2.jpg"
+    path = DATA / "artwork" / filename
+    if not path.exists():
+        canvas = cover_background([LEAGUE_COLORS.get(league,"1765c1")])
+        place_logo(canvas,league_logo(league),300,390,350)
+        cover_label(canvas,league_label(league),300,620,550,52)
+        save_cover(canvas,path)
     return filename
 
 
-def transform(xml, painter=render, lookup=load_espn):
+def render(league, away, home):
+    key = hashlib.sha256(json.dumps(["v2",league,away[0],home[0]]).encode()).hexdigest()
+    filename = key+".jpg"
+    path = DATA / "artwork" / filename
+    if path.exists():
+        return filename
+    logos = [logo_image(team[1]) for team in (away,home)]
+    colors = []
+    for team,logo in zip((away,home),logos):
+        color = (team[2] or "").lstrip("#")
+        if not re.fullmatch("[a-fA-F0-9]{6}",color):
+            candidates = logo.getdata()
+            rgb = max(candidates,key=lambda p: (max(p[:3])-min(p[:3])) if p[3]>200 else -1)
+            color = "%02x%02x%02x" % rgb[:3]
+        colors.append(color)
+    canvas = cover_background(colors)
+    try:
+        place_logo(canvas,league_logo(league),300,195,155)
+    except Exception:
+        logging.warning("League logo unavailable for %s",league)
+    cover_label(canvas,league_label(league),300,285,550,30)
+    for x,team,logo in zip((150,450),(away,home),logos):
+        place_logo(canvas,logo,x,445,235)
+        cover_label(canvas,team[0],x,595,275,37)
+    cover_label(canvas,"VS",300,530,100,44)
+    save_cover(canvas,path)
+    return filename
+
+
+def set_programme_icon(programme, filename):
+    for icon in programme.findall("icon"):
+        programme.remove(icon)
+    programme.append(ET.Element("icon",src=BASE_URL+"/artwork/"+filename,width="600",height="900"))
+
+
+def transform(xml, painter=render, lookup=load_espn, generic_painter=render_generic):
     parser = ET.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
     root = ET.fromstring(xml, parser)
     teams, channel_leagues, queried = {}, {}, set()
@@ -174,13 +272,18 @@ def transform(xml, painter=render, lookup=load_espn):
         if title is None:
             continue
         original = title.text or ""
-        if original.lower().startswith(("no game today", "signing off", "next game:")):
-            continue
         description = programme.findtext("desc") or ""
         subtitle = programme.findtext("sub-title") or ""
         categories = " ".join(node.text or "" for node in programme.findall("category"))
         league = (league_from(original + " " + categories) or league_from(description)
                   or channel_leagues.get(programme.get("channel")))
+        if original.lower().strip().startswith(("no game today", "signing off", "next game:")):
+            if league:
+                try:
+                    set_programme_icon(programme,generic_painter(league))
+                except Exception:
+                    logging.exception("Generic artwork failed for %s",league)
+            continue
         matchup = parse_matchup(original, subtitle)
         if not matchup or not league:
             continue
