@@ -30,7 +30,16 @@ LEAGUES = {"nba": "basketball/nba", "wnba": "basketball/wnba",
            "college football": "football/college-football",
            "premier league": "soccer/eng.1", "la liga": "soccer/esp.1"}
 ALIASES = {"la clippers": "los angeles clippers", "la lakers": "los angeles lakers"}
-state = {"ready": False, "error": None}
+def refresh_interval_seconds():
+    minutes = int(os.getenv("REFRESH_INTERVAL", "360"))
+    if minutes < 1:
+        raise ValueError("REFRESH_INTERVAL must be a positive integer in minutes")
+    return minutes * 60
+
+
+REFRESH_INTERVAL = refresh_interval_seconds()
+state = {"ready": (DATA / "xmltv.xml").exists(), "error": None,
+         "refreshing": False, "refresh_interval_minutes": REFRESH_INTERVAL // 60}
 lock = threading.Lock()
 
 
@@ -328,6 +337,7 @@ def transform(xml, painter=render, lookup=load_espn, generic_painter=render_gene
 
 def refresh():
     with lock:
+        state.update(refreshing=True, last_attempt=time.time())
         try:
             if not SOURCE_URL:
                 raise ValueError("XMLTV_URL must be set")
@@ -341,11 +351,19 @@ def refresh():
         except Exception as exc:
             logging.exception("Refresh failed")
             state["error"] = str(exc)
+        finally:
+            state["refreshing"] = False
+
+
+def refresh_loop():
+    while True:
+        started = time.monotonic()
+        refresh()
+        time.sleep(max(0, REFRESH_INTERVAL - (time.monotonic() - started)))
 
 
 @app.get("/xmltv.xml")
 def epg():
-    refresh()
     if not (DATA / "xmltv.xml").exists():
         return jsonify({"error": "No successful XMLTV refresh yet"}), 503
     response = send_from_directory(DATA, "xmltv.xml", mimetype="application/xml", conditional=False, etag=False)
@@ -369,4 +387,5 @@ def status_route():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8080, threaded=True)
+    threading.Thread(target=refresh_loop, name="xmltv-refresh", daemon=True).start()
+    app.run(host="0.0.0.0", port=8080, threaded=True, use_reloader=False)
