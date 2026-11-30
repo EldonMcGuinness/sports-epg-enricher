@@ -11,6 +11,7 @@ Set the environment variables in your stack or `.env`:
 ```dotenv
 XMLTV_URL=https://your-dispatcharr.example/output/epg?cachedlogos=false
 BASE_URL=http://your-docker-host:8085
+REFRESH_INTERVAL=360
 ```
 
 ```bash
@@ -21,7 +22,7 @@ Use `http://your-docker-host:8085/xmltv.xml` as the EPG URL in Plex. `BASE_URL` 
 
 HTTP endpoints: `/xmltv.xml` (enriched feed), `/artwork/<filename>` (cached posters), `/health`, and `/api/status`.
 
-Every request to /xmltv.xml fetches and enriches the upstream feed synchronously. No background polling occurs. Artwork and health requests do not fetch the feed. Initial requests may take longer when artwork needs generation.
+A single background worker refreshes immediately at container startup and then at the configured interval. REFRESH_INTERVAL is a positive integer in minutes (default 360, six hours; 120 means two hours). HTTP requests never trigger regeneration: /xmltv.xml serves the last completed feed, including during refreshes or upstream failures. Until the first successful build it returns HTTP 503. The status endpoint reports refresh activity and interval.
 
 A named volume mounted at `/data` retains original team logos, provider team data, rendered posters, and the last successfully transformed feed. A failed upstream request leaves the last successful feed available.
 
@@ -34,7 +35,7 @@ A named volume mounted at `/data` retains original team logos, provider team dat
 
 Initial league mappings: NBA, WNBA, NFL, MLB, NHL, MLS, NCAA basketball, NCAA football, Premier League, La Liga. Expandable in `LEAGUES`.
 
-No Game Today, Signing Off and Next Game placeholders remain untouched.
+No Game Today, Signing Off and Next Game placeholders retain their titles and receive generic league artwork when the league is recognized.
 
 ## Development
 
