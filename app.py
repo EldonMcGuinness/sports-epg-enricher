@@ -257,12 +257,14 @@ def transform(xml, painter=render, lookup=load_espn, generic_painter=render_gene
     parser = ET.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
     root = ET.fromstring(xml, parser)
     teams, channel_leagues, queried = {}, {}, set()
+    channel_names = {}
     for channel in root.findall("channel"):
         name = channel.findtext("display-name")
         icon = channel.find("icon")
         url = icon.get("src", "") if icon is not None else ""
         match = re.search(r"\.([a-z]+)\.png(?:[?#]|$)", url, flags=re.I)
         league = LEAGUES.get(match.group(1).lower()) if match else None
+        channel_names[channel.get("id")] = name
         channel_leagues[channel.get("id")] = league
         register(teams, league, name, url)
     stats = {"programmes": 0, "enriched": 0, "unmatched": 0}
@@ -278,6 +280,20 @@ def transform(xml, painter=render, lookup=load_espn, generic_painter=render_gene
         league = (league_from(original + " " + categories) or league_from(description)
                   or channel_leagues.get(programme.get("channel")))
         if original.lower().strip().startswith(("no game today", "signing off", "next game:")):
+            if not league:
+                channel_id = programme.get("channel")
+                name = normalize(channel_names.get(channel_id))
+                if name:
+                    # Resolve cached Dispatcharr logo URLs by exact team name.
+                    for candidate in LEAGUES.values():
+                        if candidate not in queried:
+                            queried.add(candidate)
+                            lookup(teams, candidate)
+                    matches = {candidate for candidate in LEAGUES.values()
+                               if (candidate, name) in teams}
+                    if len(matches) == 1:
+                        league = matches.pop()
+                        channel_leagues[channel_id] = league
             if league:
                 try:
                     set_programme_icon(programme,generic_painter(league))
