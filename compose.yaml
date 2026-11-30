@@ -8,6 +8,7 @@ services:
     environment:
       XMLTV_URL: "${XMLTV_URL}"
       BASE_URL: "${BASE_URL}"
+      REFRESH_INTERVAL: "${REFRESH_INTERVAL:-360}"
     volumes:
       - epg-data:/data
 volumes:
