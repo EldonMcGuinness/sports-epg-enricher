@@ -1,0 +1,14 @@
+services:
+  sports-epg-enricher:
+    image: ghcr.io/eldonmcguinness/sports-epg-enricher:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8085:8080"
+    environment:
+      XMLTV_URL: "${XMLTV_URL}"
+      BASE_URL: "${BASE_URL}"
+    volumes:
+      - epg-data:/data
+volumes:
+  epg-data:
